@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Fake incus for the Incus test cluster in $QT. The calling host comes from QSECRET_ROOT.
+# Members: $QT/nodes (one name per line); $QT/down/<node> marks one offline. The cluster
+# database answers only while a majority is online, as in Incus. Instances: $QT/inst/<name>/
+# with "location", "running" and run/ (its /run). Profiles: $QT/profile/<name>/<key>.
+set -euo pipefail
+node=$(basename "${QSECRET_ROOT:?}")
+[[ ! -e $QT/down/$node ]] || { echo "Error: daemon not running (test)" >&2; exit 1; }
+up=0 all=0
+while read -r n; do all=$(( all + 1 )); [[ -e $QT/down/$n ]] || up=$(( up + 1 )); done <"$QT/nodes"
+(( up * 2 > all )) || { echo "Error: cluster database unavailable (test)" >&2; exit 1; }
+
+case $1 in
+  query)
+    p=$2
+    case $p in
+      /1.0) printf '{"environment": {"server_name": "%s"}}\n' "$node" ;;
+      '/1.0/cluster/members?recursion=1')
+        sep="" i=0; printf '['
+        while read -r n; do
+          i=$(( i + 1 ))
+          printf '%s{"server_name": "%s", "url": "https://10.0.1.%s:8443", "status": "%s"}' \
+            "$sep" "$n" "$i" "$([[ -e $QT/down/$n ]] && echo Offline || echo Online)"
+          sep=", "
+        done <"$QT/nodes"
+        printf ']\n' ;;
+      /1.0/profiles/*)
+        d=$QT/profile/${p##*/}
+        [[ -d $d ]] || { echo "Error: Profile not found" >&2; exit 1; }
+        perl -MJSON -e 'my %c;
+          for my $f (glob "$ARGV[0]/*") { open my $h, "<", $f or die; local $/; my ($k) = $f =~ m{([^/]+)$}; $c{$k} = <$h> }
+          print encode_json({name => "qsecret", config => \%c}), "\n"' "$d" ;;
+      /1.0/instances/*)
+        d=$QT/inst/${p##*/}
+        [[ -d $d ]] || { echo "Error: Instance not found" >&2; exit 1; }
+        printf '{"name": "%s", "location": "%s", "status": "%s"}\n' "${p##*/}" "$(cat "$d/location")" \
+          "$([[ -e $d/running ]] && echo Running || echo Stopped)" ;;
+      *) echo "incus stub: query $p not supported" >&2; exit 2 ;;
+    esac ;;
+  profile)
+    op=$2 d=$QT/profile/$3
+    case $op in
+      create) [[ ! -d $d ]] || { echo "Error: Profile exists" >&2; exit 1; }; mkdir -p "$d" ;;
+      set) [[ -d $d && $4 == *=* ]] || exit 1; printf '%s' "${4#*=}" >"$d/${4%%=*}" ;;
+      unset) rm -f "$d/$4" ;;
+      *) echo "incus stub: profile $op not supported" >&2; exit 2 ;;
+    esac ;;
+  exec)
+    d=$QT/inst/$2; shift 2
+    [[ -e $d/running ]] || { echo "Error: Instance is not running" >&2; exit 1; }
+    while (( $# )) && [[ $1 != -- ]]; do shift; done
+    shift
+    exec bwrap --ro-bind / / --bind "$d/run" /run --dev /dev --proc /proc -- "$@" ;;
+  *) echo "incus stub: $1 not supported" >&2; exit 2 ;;
+esac
