@@ -19,6 +19,11 @@ if [[ -n ${QSECRET_ROOT:-} && -e /etc/pve/.members ]]; then
 fi
 R=${QSECRET_ROOT:-}
 members=$R/etc/pve/.members
+if [[ ! -e $members && -d $R/var/lib/incus ]]; then
+  echo "This is an Incus host. install.sh is for Proxmox VE: install with your configuration" >&2
+  echo "management instead (README, section \"Incus\")." >&2
+  exit 1
+fi
 [[ -e $members ]] || { echo "this node is not in a Proxmox VE cluster" >&2; exit 1; }
 nodes=$(perl -MJSON -e 'my $m = decode_json(join "", <STDIN>);
   my $n = $m->{nodelist}; for (sort keys %$n) { print "$_ $n->{$_}{ip} $n->{$_}{online}\n" }' <"$members")

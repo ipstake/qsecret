@@ -1,10 +1,12 @@
 # qsecret
 
-Deliver boot secrets to Proxmox VE containers when a quorum of cluster nodes agrees. No cloud
-KMS, no human at boot.
+Deliver boot secrets to Proxmox VE containers and Incus instances when a quorum of cluster
+nodes agrees. No cloud KMS, no human at boot.
 
 The first use is an OpenBao static seal key: OpenBao unseals itself after a reboot or a power
-outage, because 3 Proxmox nodes hand its key over. Any container can get secrets the same way.
+outage, because the cluster nodes hand its key over. Any container can get secrets the same way.
+
+This page describes Proxmox VE. The section [Incus](#incus) lists what is different there.
 
 ## How it works
 
@@ -56,6 +58,7 @@ share shows up before an outage instead of during one.
 | Guests | LXC containers only, not VMs (`pct exec`) |
 | Containers | `sh`, `stat`, `mktemp` and a tmpfs `/run`, which any systemd-based image has |
 | Cluster | standard Proxmox root SSH between nodes |
+| Incus | see [Incus](#incus) |
 
 `install.sh` checks every node first and installs nothing if one fails. It installs `age`,
 `ssss` and the `libtss2` libraries that `systemd-creds` loads for TPM support.
@@ -200,6 +203,48 @@ seal "static" {
   offline backup. The same command finishes a `reshare` or `rotate` that stopped halfway.
 
 With 4 nodes and threshold 3, one node can be down, the same as corosync quorum.
+
+## Incus
+
+qsecret also runs on an Incus cluster. It finds out which platform it is on by itself
+(`/etc/pve/.members` or `/var/lib/incus`). The cryptography, the commands and the checks
+inside the guest are the same. These parts differ:
+
+| Part | Proxmox VE | Incus |
+|---|---|---|
+| Cluster store | `/etc/pve/priv/qsecret` (pmxcfs) | `user.qsecret.*` keys of the Incus profile `qsecret`, which Incus copies to every member. Only ciphertext and public data go there. Never attach this profile to an instance. |
+| Members and quorum | `/etc/pve/.members` | `incus query /1.0/cluster/members`; quorum is more than half the members online |
+| Threshold | 3 | a majority of the members at `init` (2 of 3, 3 of 4 or 5), so one host of 3 can be down |
+| Share requests | root SSH | SSH with a share key; its forced command `qsecret serve` runs only `share` and `enroll` |
+| Delivery | `pct exec` | `incus exec`, to containers and VMs (VMs need the Incus agent) |
+| `<target>` in `add` | container ID | instance name |
+| Kill switch | `touch /etc/pve/priv/qsecret/disabled` | `incus profile set qsecret user.qsecret.disabled=b64:MQ==` |
+
+### Install on Incus
+
+`install.sh` is for Proxmox VE. On Incus, install with your configuration management, on every
+member:
+
+1. Debian 13, a TPM 2.0 (`/dev/tpmrm0`), and the packages `age`, `ssss`, `libjson-perl`,
+   `libtss2-esys-3.0.2-0t64`, `libtss2-mu-4.0.1-0t64`, `libtss2-rc0t64`.
+2. `qsecret` to `/usr/local/sbin/qsecret` (mode 0755), the units to `/etc/systemd/system/`, the
+   release name to `/usr/local/share/qsecret/VERSION`; enable `qsecret-push.timer` and
+   `qsecret-check.timer`.
+3. The share key: an SSH key pair at `/etc/qsecret/ssh_key` (no passphrase, mode 0600).
+4. On every member, one line per member's public key in root's `authorized_keys`:
+   `command="/usr/local/sbin/qsecret serve",from="<cluster subnet>",restrict ssh-ed25519 AAAA...`
+   sshd must allow root logins with keys (`PermitRootLogin prohibit-password`, the Debian
+   default).
+5. `/etc/qsecret/known_hosts` with every member's SSH host key, under the address in its Incus
+   cluster URL.
+
+Then, on one member: `qsecret init`, and `qsecret add <name> <instance> /run/... <uid:gid> 0400`.
+
+Security model on Incus, compared with Proxmox VE: the same for disks, snapshots and backups (a
+share needs its host's TPM). Root on one host can use the share key to ask the others for their
+shares, and so rebuild the identity, as root on a Proxmox node can over root SSH. The share key
+cannot run anything else. Anyone who may use the Incus API can read the profile, but it holds
+only ciphertext.
 
 ## License
 
