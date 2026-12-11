@@ -60,6 +60,13 @@ expect_grep() { if grep -q -- "$2" "$QT/out"; then ok "$1"; else bad "$1: no \"$
 
 # --- init, add, push --------------------------------------------------------------------
 
+expect_ok "status before init" qs inc1 status
+if grep -q -i -e malformed -e json "$QT/out"; then bad "status before init has no JSON error"; sed "s/^/       /" "$QT/out"; else ok "status before init has no JSON error"; fi
+touch "$QT/profile-broken"
+expect_fail "init refuses when the store cannot be read" "could not read the Incus store" qs inc1 init --stdout
+rm "$QT/profile-broken"
+expect_eq "nothing was enrolled" "$(ls "$QT"/node/*/etc/qsecret/share.cred 2>/dev/null | wc -l)" 0
+
 expect_ok "init writes backup and enrolls 3 hosts" sh -c "QSECRET_ROOT=$QT/node/inc1 $QSECRET_BIN init --stdout >$QT/backup1"
 rcpt=$(store recipient | sed 's/^b64://' | base64 -d)
 expect_eq "recipient is in the profile store" "${rcpt:0:4}" age1

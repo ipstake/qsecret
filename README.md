@@ -225,7 +225,7 @@ inside the guest are the same. These parts differ:
 `install.sh` is for Proxmox VE. On Incus, install with your configuration management, on every
 member:
 
-1. Debian 13, a TPM 2.0 (`/dev/tpmrm0`), and the packages `age`, `ssss`,
+1. Debian 13, a TPM 2.0 (`/dev/tpmrm0`), and the packages `age`, `ssss`, `libjson-perl`,
    `libtss2-esys-3.0.2-0t64`, `libtss2-mu-4.0.1-0t64`, `libtss2-rc0t64`.
 2. `qsecret` to `/usr/local/sbin/qsecret` (mode 0755), the units to `/etc/systemd/system/`, the
    release name to `/usr/local/share/qsecret/VERSION`; enable `qsecret-push.timer` and

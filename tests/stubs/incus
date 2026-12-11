@@ -2,7 +2,8 @@
 # Fake incus for the Incus test cluster in $QT. The calling host comes from QSECRET_ROOT.
 # Members: $QT/nodes (one name per line); $QT/down/<node> marks one offline. The cluster
 # database answers only while a majority is online, as in Incus. Instances: $QT/inst/<name>/
-# with "location", "running" and run/ (its /run). Profiles: $QT/profile/<name>/<key>.
+# with "location", "running" and run/ (its /run). Profiles: $QT/profile/<name>/<key>;
+# $QT/profile-broken makes reading a profile fail with an error other than "not found".
 set -euo pipefail
 node=$(basename "${QSECRET_ROOT:?}")
 [[ ! -e $QT/down/$node ]] || { echo "Error: daemon not running (test)" >&2; exit 1; }
@@ -25,6 +26,7 @@ case $1 in
         done <"$QT/nodes"
         printf ']\n' ;;
       /1.0/profiles/*)
+        [[ ! -e $QT/profile-broken ]] || { echo "Error: database is locked (test)" >&2; exit 1; }
         d=$QT/profile/${p##*/}
         [[ -d $d ]] || { echo "Error: Profile not found" >&2; exit 1; }
         perl -MJSON -e 'my %c;
